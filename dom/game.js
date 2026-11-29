@@ -37,7 +37,7 @@ export const KEY_CODES = {
 
 // The HUD's second line, under the name.
 export const HUD_CONTROLS =
-  'W/A/S/D or arrows: move the ball · Space: put it back · R: reload the scene';
+  'W/A/S/D or arrows: move the ball · Space: put it back · R: reload the scene · F: fullscreen';
 
 // What the HUD calls each game event. The ids are defined by the game
 // (GAME_EVENT_* in app/src/game/game.h); this page only gives them words.
