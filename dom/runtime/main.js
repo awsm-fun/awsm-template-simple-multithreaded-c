@@ -39,6 +39,7 @@ import { Bridge, RECORD } from './bridge.js';
 import { installAbout } from './about.js';
 import { fatal, loadingDone, loadingLog, loadingStart } from './loading.js';
 import { Settings, resetSettingsIfAsked } from './kit/settings.js';
+import { Tuner } from './kit/tune.js';
 import { installStats } from './kit/stats.js';
 import { installFullscreen } from './kit/fullscreen.js';
 
@@ -181,6 +182,7 @@ function main() {
   loadingLog('spawning render worker…');
   const renderer = new Worker('renderer/worker.js', { type: 'module' });
   let settings = null; // once `settings-options` is in
+  let tuner = null; // likewise
   let size = null; // the canvas's backing-store size the renderer has
   renderer.addEventListener('message', (event) => {
     const msg = event.data;
@@ -188,8 +190,13 @@ function main() {
       startRenderer(msg);
       return;
     }
-    // The kit's messages: the compiling overlay, the stats reports.
-    if (settings?.handleMessage(msg) || stats.handleMessage(msg)) return;
+    // The kit's messages: the compiling overlay, the stats reports (which
+    // also feed the resolution auto-tuner, about once a second).
+    if (settings?.handleMessage(msg)) return;
+    if (stats.handleMessage(msg)) {
+      tuner?.report(msg);
+      return;
+    }
     switch (msg?.type) {
       case 'progress':
         loadingLog(msg.message);
@@ -206,6 +213,7 @@ function main() {
         loadingLog('first frames rendered — ready');
         loadingDone();
         settings?.ready();
+        tuner?.ready();
         setStatus('running');
         break;
       case 'error':
@@ -235,6 +243,13 @@ function main() {
       { type: 'init', canvas: offscreen, baseUrl, width, height, aa: settings.aa() },
       [offscreen],
     );
+    // The kit's resolution auto-tuner (kit/tune.js): it follows the GPU
+    // from the stats reports, never moves a resolution the user chose, and
+    // under TAA moves TAA's render scale (`taa-scale`) before the canvas. On
+    // a ~1x display it may raise the canvas above native as far as the GPU
+    // has time for. The Settings tell it about resizes, the slider, mode
+    // changes and the Auto button.
+    tuner = new Tuner({ settings, post: (msg) => renderer.postMessage(msg), log: (line) => console.info(`[tune] ${line}`) });
     settings.start({
       openButton: document.getElementById('settings-btn'),
       // A new backing-store size: the window was resized, or the resolution

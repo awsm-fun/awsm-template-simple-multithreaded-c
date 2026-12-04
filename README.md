@@ -94,8 +94,13 @@ in `dom/runtime/kit/` (synced copies; update them with the kit's
 defaults: TAA on a desktop; resolution native, held to a pixel budget of 2.8
 million pixels but never below one device pixel per CSS pixel, so a big
 high-DPI window starts below 100% and a small one at 100%; touch devices and
-software GPUs start lower still, and with anti-aliasing off. A choice you make
-is remembered in `localStorage` and always wins; `?reset` in the URL forgets
+software GPUs start lower still, and with anti-aliasing off. From there the
+kit's auto-tuner (`dom/runtime/kit/tune.js`) follows the GPU from the stats
+reports, aiming at 60 fps with headroom: under TAA it moves TAA's render scale
+first (the kit's `taa-scale` message), and on a ~1x display it may raise the
+canvas above 100% (supersampling) as far as the GPU has time for. A choice you
+make on the slider is remembered in `localStorage`, always wins and is never
+tuned; the Auto button forgets it and tunes again; `?reset` in the URL forgets
 it, and `?aa=<mode>` (`taa-quality`, `msaa`, …) tries a mode for one visit. The storage
 keys share one prefix (`STORAGE_PREFIX` in `dom/game.js`): change it for your
 own project, since everything on the same origin shares `localStorage`.
