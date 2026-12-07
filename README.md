@@ -90,7 +90,9 @@ The Settings and the Stats panel are
 [awsm-renderer-kit](https://github.com/awsm-fun/awsm-renderer-kit)'s, shared
 by every awsm-renderer app: its Rust crates in the renderer, and its JS twins
 in `dom/runtime/kit/` (synced copies; update them with the kit's
-`scripts/sync-js.sh`, never by hand). The settings start from sensible
+`scripts/sync-js.sh`, never by hand; `task dom:kit-check`, part of `task
+check`, fails when they are not the JS of the kit tag `renderer/Cargo.toml`
+pins). The settings start from sensible
 defaults: TAA on a desktop; resolution native, held to a pixel budget of 2.8
 million pixels but never below one device pixel per CSS pixel, so a big
 high-DPI window starts below 100% and a small one at 100%; touch devices and
@@ -98,7 +100,11 @@ software GPUs start lower still, and with anti-aliasing off. From there the
 kit's auto-tuner (`dom/runtime/kit/tune.js`) follows the GPU from the stats
 reports, aiming at 60 fps with headroom: under TAA it moves TAA's render scale
 first (the kit's `taa-scale` message), and on a ~1x display it may raise the
-canvas above 100% (supersampling) as far as the GPU has time for. A choice you
+canvas above 100% (supersampling) as far as the GPU has time for. It lowers
+only for missed frames, ignores the first seconds of warm-up, and remembers
+where it settled per display for the next visit. If it runs out of levers, or
+frames are missed at a resolution you chose, a small banner (the kit's, styled
+in `dom/runtime/style.css`) says so after a few seconds without input. A choice you
 make on the slider is remembered in `localStorage`, always wins and is never
 tuned; the Auto button forgets it and tunes again; `?reset` in the URL forgets
 it, and `?aa=<mode>` (`taa-quality`, `msaa`, …) tries a mode for one visit. The storage
@@ -290,7 +296,7 @@ page stay.
 | `task build` | Release build of everything into a fresh `dist/` (`COI=0` leaves out the header shim) |
 | `task serve` | Release build, then serve it (no watching) |
 | `task test` | Build and run the app tests under node, including the bridge layout check |
-| `task check` | Everything CI runs: clean build and test of both C presets, renderer checks, and a syntax check of the page's JavaScript |
+| `task check` | Everything CI runs: clean build and test of both C presets, renderer checks, and a syntax check of the page's JavaScript and that its kit copies match the pinned kit tag |
 | `task fmt` / `task clean` | Format the C and Rust sources / delete all build output |
 
 | Part | Tasks (`task --list` has them all) |

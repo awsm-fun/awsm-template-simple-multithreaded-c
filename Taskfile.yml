@@ -129,7 +129,7 @@ tasks:
       - task: app:test
 
   check:
-    desc: 'Everything CI runs: clean configure + build + test of the app (dev and release), the renderer checks, and a syntax check of the page'
+    desc: 'Everything CI runs: clean configure + build + test of the app (dev and release), the renderer checks, and the syntax and kit-sync checks of the page'
     cmds:
       - task: app:check
       - task: renderer:check
