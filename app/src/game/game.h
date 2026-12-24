@@ -51,7 +51,7 @@ enum { APP_STEP_HZ = 120 };
 // ── Scene objects ──────────────────────────────────────────────────────────
 //
 // The scene nodes the game uses. Each id is matched to a node of
-// media/bundle/scene.toml BY NAME (GAME_OBJECTS at the top of game.c), and
+// media/live/bundle/scene.toml BY NAME (GAME_OBJECTS at the top of game.c), and
 // doubles as the object's pose slot. To use another node, add an id here and
 // a row there.
 typedef enum game_object_id {

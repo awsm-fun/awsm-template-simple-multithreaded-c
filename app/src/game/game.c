@@ -17,7 +17,7 @@
 // ── Scene objects, by name ─────────────────────────────────────────────────
 //
 // How the runtime knows which scene node is which: each GAME_OBJ_* id is
-// matched to the node with this name in media/bundle/scene.toml.
+// matched to the node with this name in media/live/bundle/scene.toml.
 //
 // A `driven` object is moved by the game: the runtime binds it to a pose slot
 // and publishes its pose every step. The others are only looked at: where the

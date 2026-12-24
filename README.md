@@ -33,7 +33,7 @@ app/src/game/        YOURS    game.h, game.c: your game, in C. Start here.
 app/tests/game/      YOURS    test_game.c: tests for your game
 dom/game.js          YOURS    page side: name, storage prefix, keys, HUD, events
 dom/index.html       YOURS    page shell: title and About text
-media/bundle/        YOURS    the scene: scene.toml (+ assets/)
+media/live/bundle/        YOURS    the scene: scene.toml (+ assets/)
 
 app/src/runtime/     RUNTIME  step loop, bridge block, browser entry point
 app/tests/runtime/   RUNTIME  bridge, layout and fixed-step tests, check.h
@@ -213,7 +213,7 @@ dom/                          the page
   runtime/bridge.js           the page's mirror of bridge.h
   runtime/about.js, …         the panels (also loading, modal…)
   runtime/kit/                Settings and Stats: awsm-renderer-kit's JS twins
-media/bundle/scene.toml       YOURS: a sun, the ground, a ball and a camera
+media/live/bundle/scene.toml       YOURS: a sun, the ground, a ball and a camera
 tools/                        dev-server, check-bridge, coi-serviceworker
 Taskfile.yml, taskfile/       every workflow
 ```
@@ -352,7 +352,7 @@ there must match `GAME_EVENT_*` in `game.h`.
 
 A second, smaller sphere, "Buddy", that circles on its own.
 
-**1. The scene.** Append to `media/bundle/scene.toml` a copy of "Ball" with
+**1. The scene.** Append to `media/live/bundle/scene.toml` a copy of "Ball" with
 new ids, name, position and colour. It reuses the unit sphere mesh (`…a1`),
 so `scale` is its diameter.
 
@@ -487,7 +487,7 @@ site works from a subpath.
 
 ## Using your own scene
 
-Replace `media/bundle/` with an export from the
+Replace `media/live/bundle/` with an export from the
 [awsm scene editor](https://scene.awsm.fun) (its `scene.toml` and `assets/`).
 The demo game expects, by name (`GAME_OBJECTS[]` in `app/src/game/game.c`):
 
@@ -505,6 +505,36 @@ advanced each frame before the app's poses are applied, so a node the app
 binds follows the app (keep clips off those nodes). An animated camera works:
 the view is read off the camera node. Anti-aliasing comes from Settings, not
 from the scene: the bundle's authored setting is ignored.
+
+## Media
+
+- `media/live/` is what the app loads. It is in git, so a fresh clone runs, and
+  what is on `main` can be published.
+- `media/original/` is what it was made from: Blender files, textures, renders,
+  backups. Git ignores it, except the editors' own projects in `scene/` and
+  `audio/`. Keep a backup of the rest yourself.
+
+Git keeps every version of every file for ever. When `media/live/` gets too big
+for that, stop tracking it and publish from a computer that has it:
+
+1. In `.gitignore`, replace the rules for `media/original/` with `/media`.
+2. Run `git rm -r --cached media`. The files stay on your disk.
+3. In `.github/workflows/`, remove `deploy.yml` and the `build` job of `ci.yml`:
+   GitHub no longer has the media. `task build` still makes a complete `dist/`,
+   to upload to any static host.
+
+## Working with Claude Code
+
+Run `task setup` once: it also turns on a check that keeps home folder paths and
+secrets out of what you push. Then start Claude Code in this folder.
+[`CLAUDE.md`](CLAUDE.md) tells it how this repo works, and `.claude/` has the
+specialists it can call on and the skills it follows, from making a 3D model
+([docs/art-team.md](docs/art-team.md)) to opening a pull request. What things
+should look like is in [`docs/look.md`](docs/look.md). `task editors` connects
+the scene and audio editors.
+
+These start as the same files in every AWSM template. Make them yours: start with
+the table in `CLAUDE.md` and with `docs/look.md`.
 
 ## Limitations
 

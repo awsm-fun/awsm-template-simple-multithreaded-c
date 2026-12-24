@@ -43,7 +43,7 @@ static_assert((unsigned)GAME_OBJ_COUNT <= BRIDGE_POSE_CAPACITY, "more objects th
 
 // One row of GAME_OBJECTS: how the runtime finds an object in the scene.
 typedef struct runtime_object_def {
-    // The scene node's name in media/bundle/scene.toml. (Names cross the
+    // The scene node's name in media/live/bundle/scene.toml. (Names cross the
     // bridge as hashes; see bridge_hash() in bridge.h.)
     const char *name;
     // Moved by the game: bound to a pose slot (the slot number is the
