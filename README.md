@@ -204,6 +204,7 @@ renderer/                     the Rust crate: cargo + wasm-bindgen (+ wasm-opt)
   src/render.rs               start-up, the frame loop, attach / detach
   src/stats.rs                the stats panel's phases and the app's group
   src/scene.rs                loads scene.toml, indexes its named nodes
+  src/early.rs, web/early.js  downloads the scene while the wasm still loads
   src/slots.rs                which scene node each pose slot drives
 dom/                          the page
   index.html                  YOURS: the page shell
@@ -296,6 +297,7 @@ page stay.
 | `task build` | Release build of everything into a fresh `dist/` (`COI=0` leaves out the header shim) |
 | `task serve` | Release build, then serve it (no watching) |
 | `task test` | Build and run the app tests under node, including the bridge layout check |
+| `task editors` | Run the servers that connect Claude Code to [scene.awsm.fun](https://scene.awsm.fun) and [audio.awsm.fun](https://audio.awsm.fun) (`.mcp.json` points at them) |
 | `task check` | Everything CI runs: clean build and test of both C presets, renderer checks, and a syntax check of the page's JavaScript and that its kit copies match the pinned kit tag |
 | `task fmt` / `task clean` | Format the C and Rust sources / delete all build output |
 
