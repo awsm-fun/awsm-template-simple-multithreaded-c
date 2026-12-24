@@ -36,7 +36,7 @@ static void send_node(bridge_header *bridge, const char *name, vec3 position, ve
     push(bridge, BRIDGE_RING_RENDERER_TO_APP, &rec);
 }
 
-// The renderer's part: describe a scene like media/bundle/scene.toml (a ball
+// The renderer's part: describe a scene like media/live/bundle/scene.toml (a ball
 // of diameter 1 resting on a 12 × 12 m ground). `used`: a previous app
 // instance has been attached to it (BRIDGE_SCENE_BEGIN, u[0]).
 static void send_scene(bridge_header *bridge, bool used) {
