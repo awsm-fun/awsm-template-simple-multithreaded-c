@@ -22,10 +22,12 @@
 //   loading.js        the loading screen and the "cannot start" screen
 //   kit/settings.js   resolution and anti-aliasing (the Settings button), and
 //                     the canvas size that follows from them
+//   kit/graphics.js   Advanced graphics, opened from the Settings: how things
+//                     are drawn, a switch per effect, and what each costs
 //   kit/stats.js      the stats panel (the Stats button)
 //   about.js          the About button
 //
-// The two in kit/ are awsm-renderer-kit's page side, shared by every
+// Those in kit/ are awsm-renderer-kit's page side, shared by every
 // awsm-renderer app: copies synced from the kit (its scripts/sync-js.sh),
 // not edited here. They show what the render worker sends (the Settings
 // menu and defaults in `settings-options`, a stats report each second in
@@ -34,10 +36,11 @@
 //
 // This file wires them to the workers, and owns the keyboard and the HUD.
 
-import { GAME_NAME, HUD_CONTROLS, KEY_CODES, STORAGE_PREFIX, onGameEvent } from '../game.js';
+import { DRAW_FORWARD, GAME_NAME, HUD_CONTROLS, KEY_CODES, STORAGE_PREFIX, onGameEvent } from '../game.js';
 import { Bridge, RECORD } from './bridge.js';
 import { installAbout } from './about.js';
 import { fatal, loadingDone, loadingLog, loadingStart } from './loading.js';
+import { createGraphics, drawing, drawingQuery } from './kit/graphics.js';
 import { Settings, resetSettingsIfAsked } from './kit/settings.js';
 import { Tuner } from './kit/tune.js';
 import { installStats } from './kit/stats.js';
@@ -162,8 +165,8 @@ function main() {
     return;
   }
 
-  // Before anything reads a stored setting. Clears the Settings and the
-  // stats panel's keys only.
+  // Before anything reads a stored setting. Clears the keys of the Settings,
+  // Advanced graphics and the stats panel only.
   if (resetSettingsIfAsked({ prefix: STORAGE_PREFIX })) {
     loadingLog('?reset — stored settings cleared, booting with defaults');
   }
@@ -180,10 +183,22 @@ function main() {
   // `init` waits for it (see startRenderer below).
 
   loadingLog('spawning render worker…');
-  const renderer = new Worker('renderer/worker.js', { type: 'module' });
+  // How it draws is fixed once it runs, so that comes with its address.
+  const how = drawing({ prefix: STORAGE_PREFIX, query: new URLSearchParams(location.search), forwardByDefault: DRAW_FORWARD });
+  const renderer = new Worker(`renderer/worker.js${drawingQuery(how)}`, { type: 'module' });
   let settings = null; // once `settings-options` is in
   let tuner = null; // likewise
   let size = null; // the canvas's backing-store size the renderer has
+  // What the Settings, the tuner and the stats panel send goes through this
+  // (graphics.post): it keeps them quiet while it measures what things cost.
+  const graphics = createGraphics({
+    title: GAME_NAME,
+    container: uiLayer,
+    prefix: STORAGE_PREFIX,
+    drawing: how,
+    settings: () => settings,
+    post: (msg) => renderer.postMessage(msg),
+  });
   renderer.addEventListener('message', (event) => {
     const msg = event.data;
     if (msg?.type === 'settings-options') {
@@ -193,13 +208,15 @@ function main() {
     // The kit's messages: the compiling overlay, the stats reports (which
     // also feed the resolution auto-tuner, about once a second).
     if (settings?.handleMessage(msg)) return;
+    if (graphics.message(msg)) return;
     if (stats.handleMessage(msg)) {
       // `true`: any moment may resize the canvas (the scene is one long
       // sandbox, with no menu or pause to wait for). Left out, the kit waits
       // for 3 s without input and nothing held (0.1.9's default). A game
       // with a menu passes its own moments and context, e.g.
       // `tuner.report(msg, inMenu, inMenu ? 'menu' : 'play')`.
-      tuner?.report(msg, true);
+      graphics.stats(msg);
+      if (!graphics.isMeasuring()) tuner?.report(msg, true);
       return;
     }
     switch (msg?.type) {
@@ -210,6 +227,7 @@ function main() {
       // The same loading screen as at start-up, until the next `ready`.
       case 'loading':
         loadingStart();
+        graphics.loading();
         lastEvent = '-';
         setStatus('loading scene…');
         break;
@@ -219,6 +237,7 @@ function main() {
         loadingDone();
         settings?.ready();
         tuner?.ready();
+        graphics.ready();
         setStatus('running');
         break;
       case 'error':
@@ -257,6 +276,7 @@ function main() {
       { type: 'init', canvas: offscreen, baseUrl, width, height, aa: settings.aa() },
       [offscreen],
     );
+    graphics.started({ width, height, aa: settings.aa() });
     // The kit's resolution auto-tuner (kit/tune.js): it follows the GPU
     // from the stats reports, never moves a resolution the user chose, and
     // under TAA moves TAA's render scale (`taa-scale`) before the canvas. On
@@ -266,19 +286,20 @@ function main() {
     // hooks it shows the kit's own banner (kit/tune-banner.js, styled as
     // `.tune-banner` in style.css) when it runs out of levers, or when frames
     // are missed at a resolution the user chose; `banner: false` silences it.
-    tuner = new Tuner({ settings, post: (msg) => renderer.postMessage(msg), log: (line) => console.info(`[tune] ${line}`) });
+    tuner = new Tuner({ settings, post: graphics.post, log: (line) => console.info(`[tune] ${line}`) });
     settings.start({
       openButton: document.getElementById('settings-btn'),
+      extraRows: () => [graphics.settingsRow()],
       // A new backing-store size: the window was resized, or the resolution
       // setting changed. The renderer owns the canvas now, so it resizes it
       // (and works out the camera's aspect ratio from it).
       onResize(next) {
         if (next.width === size.width && next.height === size.height) return;
         size = next;
-        renderer.postMessage({ type: 'resize', width: size.width, height: size.height });
+        graphics.post({ type: 'resize', width: size.width, height: size.height });
       },
       onAntiAlias(mode) {
-        renderer.postMessage({ type: 'anti-alias', mode });
+        graphics.post({ type: 'anti-alias', mode });
       },
     });
   }
@@ -342,9 +363,11 @@ function main() {
     prefix: STORAGE_PREFIX,
     panel: document.getElementById('stats'),
     button: document.getElementById('stats-btn'),
-    post: (msg) => renderer.postMessage(msg),
+    post: graphics.post,
     onHelp: () => about.open('stats'),
     pagePart: 'app events + HUD',
+    // What is being drawn, under the GPU's passes.
+    sectionRows: (id) => (id === 'gpu' ? graphics.rows().map(([label, value]) => ({ label, value })) : []),
   });
 
   // ── Keyboard ──

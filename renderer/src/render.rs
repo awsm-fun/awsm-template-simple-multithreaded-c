@@ -4,12 +4,12 @@
 //! Everything here runs on one thread, entered in four ways:
 //!
 //! * a message from the page ([`init`], [`resize`], [`kit_message`],
-//!   [`attach`], [`detach`]);
+//!   [`graphics_message`], [`attach`], [`detach`]);
 //! * the asynchronous start-up that `init` kicks off ([`App::boot`]);
 //! * the `requestAnimationFrame` callback ([`on_frame`]), once start-up is
 //!   done;
-//! * a [`Job`] ([`run_job`]): an anti-aliasing change or a scene reload,
-//!   which are asynchronous too.
+//! * a [`Job`] ([`run_job`]): an anti-aliasing change, a switch of Advanced
+//!   graphics or a scene reload, which are asynchronous too.
 //!
 //! The `AwsmRenderer` itself is only ever touched from the frame callback (and
 //! from start-up, before the first frame, and while a job has it away from
@@ -27,8 +27,9 @@ use awsm_renderer::web_global;
 use awsm_renderer::{AwsmRenderer, AwsmRendererBuilder, RendererLoadingPhase};
 use awsm_renderer_scene_loader::basis::{configure, BasisWorkerConfig};
 use awsm_renderer_settings::{
-    apply_anti_aliasing, apply_taa_scale, post_to_page, probe_gpu, AaMode, SettingsConfig,
-    SettingsOptions, SettingsToPage, SettingsToWorker,
+    apply_anti_aliasing, apply_taa_scale, post_to_page, probe_gpu, AaMode, Drawing, GraphicsToPage,
+    GraphicsToWorker, Measuring, SettingsConfig, SettingsOptions, SettingsToPage, SettingsToWorker,
+    Switches,
 };
 use awsm_renderer_stats::{
     post_report, stats_logging, FrameInput, RendererTimings, StatsCollector, StatsToWorker,
@@ -60,6 +61,10 @@ const BASIS_VERSION: &str = "0.56.0";
 /// Measure again when the scene changes: `renderer.meshes.geometry_pool_used_bytes()`
 /// is the first number, and the second is about a fifteenth of it.
 fn scene_geometry() -> Preallocation {
+    if Drawing::of_worker().forward {
+        // That path keeps the geometry in another way, and grows into it.
+        return Preallocation::default();
+    }
     Preallocation {
         mesh_geometry_bytes: 568_000,
         mesh_index_bytes: 38_000,
@@ -87,6 +92,11 @@ struct State {
     /// The latest TAA render scale the page's auto-tuner asked for
     /// (`taa-scale`), not applied yet.
     pending_taa_scale: Option<f32>,
+    /// The latest `graphics` message that has not been applied yet: its id, and
+    /// the switches that differ from the scene.
+    pending_graphics: Option<(u32, Switches)>,
+    /// A `measure` message being worked on.
+    measuring: Option<Measuring>,
     /// Set while a [`Job`] runs. `app` is `None` for that time: the job owns
     /// the renderer across its awaits.
     busy: bool,
@@ -104,6 +114,8 @@ struct State {
 enum Job {
     /// The page's Settings changed the anti-aliasing.
     AntiAlias(AaMode),
+    /// A `graphics` message: its id, and switches of Advanced graphics.
+    Graphics(u32, Switches),
     /// The app sent `BRIDGE_CMD_RELOAD_SCENE`.
     ReloadScene,
 }
@@ -149,9 +161,10 @@ fn watch_device_lost(gpu: &awsm_renderer::core::renderer::AwsmRendererWebGpu) {
 
 /// The Settings this project offers: every anti-aliasing mode, TAA by
 /// default on a desktop and Off on a touch device or a software GPU, and the
-/// shared resolution policy (awsm-renderer-settings).
+/// shared resolution policy (awsm-renderer-settings). The forward path has no
+/// TAA: MSAA takes its place.
 fn settings_config() -> SettingsConfig {
-    SettingsConfig::default()
+    Drawing::of_worker().settings(SettingsConfig::default())
 }
 
 /// Runs once, when the module starts: asks the GPU what the page needs to
@@ -274,6 +287,26 @@ pub fn kit_message(message: JsValue) {
     }
 }
 
+/// Advanced graphics' messages (awsm-renderer-kit). They wait until the scene
+/// is on screen; a newer one replaces one not applied yet.
+pub fn graphics_message(message: JsValue) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        match GraphicsToWorker::from_js(&message) {
+            Some(Ok(GraphicsToWorker::Graphics { id, values })) => {
+                state.pending_graphics = Some((id, values));
+            }
+            Some(Ok(GraphicsToWorker::Measure {
+                id,
+                settle,
+                samples,
+            })) => state.measuring = Some(Measuring::new(id, settle, samples)),
+            Some(Err(err)) => page::post_error(&format!("advanced graphics: {err}")),
+            None => {}
+        }
+    });
+}
+
 /// `{type: 'attach'}`: an app instance is running; its bridge block is at
 /// byte offset `bridge_ptr` of `memory`. May arrive before the scene has
 /// loaded, and again whenever the app is replaced.
@@ -325,6 +358,8 @@ fn on_frame(frame_ms: f64) {
             pending_attach,
             pending_anti_alias,
             pending_taa_scale,
+            pending_graphics,
+            measuring,
             busy,
             ..
         } = &mut *state;
@@ -339,13 +374,24 @@ fn on_frame(frame_ms: f64) {
                 }
             }
         }
-        // An anti-aliasing change is applied instead of drawing a frame; a
+        // A change of the settings is applied instead of drawing a frame; a
         // scene reload is something the app asks for during one.
-        let job = match pending_anti_alias.take() {
-            Some(mode) => Job::AntiAlias(mode),
-            None => {
-                STATS.with_borrow_mut(|stats| running.frame(frame_ms, pending_attach, stats))?
+        let on_screen = running.frames_drawn >= FRAMES_BEFORE_READY;
+        let job = if let Some(mode) = pending_anti_alias.take() {
+            Job::AntiAlias(mode)
+        } else if let Some((id, values)) = pending_graphics.take_if(|_| on_screen) {
+            Job::Graphics(id, values)
+        } else {
+            let start = running.performance.now();
+            let job = STATS.with_borrow_mut(|stats| running.frame(frame_ms, pending_attach, stats));
+            if let Some(timer) = measuring.as_mut().filter(|_| on_screen) {
+                let cpu_ms = running.performance.now() - start;
+                if let Some(answer) = timer.frame(frame_ms, cpu_ms) {
+                    post_to_page(&GraphicsToPage::Measured(answer));
+                    *measuring = None;
+                }
             }
+            job?
         };
         *busy = true;
         app.take().map(|app| (app, job))
@@ -361,12 +407,13 @@ fn on_frame(frame_ms: f64) {
 /// Runs a [`Job`], then hands the `App` back to the frame loop, whether the
 /// job worked or not (a failure has posted an `error`), so the page is never
 /// left frozen. A `detach` that arrived meanwhile is acted on now; an
-/// `attach`, an anti-aliasing change or a `resize` needs nothing special: the
+/// `attach`, a change of the settings or a `resize` needs nothing special: the
 /// first two wait in `State` for the next frame, and the canvas is resized
 /// directly.
 async fn run_job(mut app: App, job: Job) {
     match job {
         Job::AntiAlias(mode) => app.apply_anti_aliasing(mode).await,
+        Job::Graphics(id, values) => app.apply_graphics(id, &values).await,
         Job::ReloadScene => app.reload_scene().await,
     }
     STATE.with(|state| {
@@ -450,6 +497,8 @@ impl App {
             // Built with the page's anti-aliasing from the start, so start-up
             // compiles exactly the pipelines this session uses.
             .with_anti_aliasing(anti_alias.to_anti_aliasing())
+            // Forward or not: the page says so in this worker's address.
+            .with_features(Drawing::of_worker().features(Default::default()))
             .with_preallocation(scene_geometry())
             // GPU timestamp queries, folded into one whole-frame time for the
             // page's stats panel ("gpu time"). Cheap, and silently off on a
@@ -758,6 +807,16 @@ impl App {
             Ok(()) => tracing::info!("anti-aliasing applied: {}", mode.label()),
             Err(message) => page::post_error(&message),
         }
+    }
+
+    /// [`Job::Graphics`]: the page hears when it is done, whether it worked or
+    /// not.
+    async fn apply_graphics(&mut self, id: u32, values: &Switches) {
+        let graphics = &mut self.scene.graphics;
+        let error = graphics.apply(&mut self.renderer, values).await.err();
+        // Not a frame that took long.
+        self.last_frame_ms = None;
+        post_to_page(&GraphicsToPage::GraphicsDone { id, error });
     }
 
     /// [`Job::ReloadScene`]: throws the whole scene away and loads it again
